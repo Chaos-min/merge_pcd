@@ -12,6 +12,7 @@
 #include <iostream>
 #include <iterator>
 #include <string>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
 
@@ -287,15 +288,63 @@ static void test_ascii_and_compressed() {
   fs::remove_all(root);
 }
 
+static int run_cli(const std::string& bin, const fs::path& input, const fs::path& output,
+                   const fs::path& stdout_path, const fs::path& stderr_path) {
+  const std::string command = bin + " --input " + input.string() + " --output " +
+                              output.string() + " > " + stdout_path.string() + " 2> " +
+                              stderr_path.string();
+  const int rc = std::system(command.c_str());
+  if (rc == -1) {
+    return -1;
+  }
+  return WEXITSTATUS(rc);
+}
+
+static std::string read_text(const fs::path& path) {
+  std::ifstream in(path);
+  return std::string((std::istreambuf_iterator<char>(in)),
+                     std::istreambuf_iterator<char>());
+}
+
+static void test_cli_summary(const std::string& bin) {
+  const fs::path root = make_temp_dir("merge_pcd_cli");
+  const fs::path input = root / "frames";
+  fs::create_directory(input);
+  write_livox_binary(input / "livox_lidar_0000.pcd", std::vector<std::uint8_t>(18, 4));
+  write_livox_binary(input / "livox_lidar_0002.pcd", std::vector<std::uint8_t>(18, 5));
+  const fs::path output = root / "livox_lidar.pcd";
+  const int code = run_cli(bin, input, output, root / "out.txt", root / "err.txt");
+  CHECK(code == 0);
+  CHECK(read_text(root / "out.txt") ==
+        "files: 2\npoints: 2\nfields: x y z intensity tag line\n"
+        "warning: missing frames: 1\n");
+  fs::remove_all(root);
+}
+
+static void test_cli_bad_args(const std::string& bin) {
+  const fs::path root = make_temp_dir("merge_pcd_args");
+  const std::string command =
+      bin + " --input > " + (root / "out.txt").string() + " 2> " + (root / "err.txt").string();
+  const int rc = std::system(command.c_str());
+  CHECK(WEXITSTATUS(rc) == 1);
+  CHECK(!read_text(root / "err.txt").empty());
+  fs::remove_all(root);
+}
+
 int main(int argc, char** argv) {
-  (void)argc;
-  (void)argv;
+  if (argc != 2) {
+    std::cerr << "usage: pcd_merge_tests <path-to-merge_pcd>\n";
+    return 1;
+  }
+  const std::string bin = argv[1];
   test_list_order_and_filter();
   test_excludes_output_inside_input();
   test_byte_identity_and_viewpoint();
   test_schema_mismatch_keeps_existing_output();
   test_missing_parent_is_not_created();
   test_ascii_and_compressed();
+  test_cli_summary(bin);
+  test_cli_bad_args(bin);
   if (g_failures != 0) {
     std::cerr << g_failures << " checks failed\n";
     return 1;

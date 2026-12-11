@@ -259,6 +259,8 @@ void write_binary_pcd(const std::filesystem::path& path, const pcl::PCLPointClou
     out.write(reinterpret_cast<const char*>(cloud.data.data()),
               static_cast<std::streamsize>(cloud.data.size()));
   }
+  out.flush();
+  out.close();
   if (!out) {
     throw std::runtime_error("failed to write " + path.string());
   }
